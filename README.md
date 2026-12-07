@@ -123,6 +123,12 @@ Gemini API key 只存在 Supabase Secrets，不會出現在前端或 git。
 
 > Gemini 免費方案的額度與可用模型常有變動；遇到額度用完，函式會自動改用下一個模型，全部用完時前端會提示稍後再試。
 
+**備援：Pl@ntNet（選填，免費每日 500 次）**
+到 [my.plantnet.org](https://my.plantnet.org/) 註冊並取得 API key，在 Secrets 新增 `PLANTNET_API_KEY`。
+Gemini 額度用完、帳單額度不足或故障時，函式會自動改用 Pl@ntNet 的「病蟲害辨識」，以學名比對本 App 條目的 `sci` 欄位；
+未指定作物時另外呼叫「植物辨識」推斷作物（多用 1 次額度）。Pl@ntNet 不描述症狀，所以不會自動勾選部位與特徵。
+**不要**在 Pl@ntNet 設定頁勾選「expose my API key」，否則伺服器端呼叫會被 IP 白名單擋下。
+
 ### 4. 專家診斷資料建置（可選）
 
 照片存在 Supabase Storage（`expert-photos`，公開讀取），資料存在 `expert_photos` 資料表。

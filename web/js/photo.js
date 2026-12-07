@@ -65,6 +65,7 @@ const ERRORS = {
   limit_client: '這個網路今天的 AI 診斷次數已用完，請明天再試，或先用下方的手動勾選。',
   limit_global: '今天全站的 AI 診斷額度已用完，請明天再試，或先用下方的手動勾選。',
   upstream_quota: 'AI 服務目前忙碌（免費額度暫時用完），請稍後再試。',
+  upstream_billing: 'AI 服務的付費額度已用完，需由管理者儲值或更換 API 金鑰。可先用下方的手動勾選。',
   not_configured: 'AI 診斷尚未設定完成（缺少 API 金鑰）。',
   bad_image: '照片格式或大小不符，請換一張照片。',
   origin: '此網址未被允許使用 AI 診斷。',

@@ -5,6 +5,8 @@
 //
 // 需要的 Secret（Supabase → Edge Functions → Secrets）：
 //   GEMINI_API_KEY        必填，Google AI Studio 申請的 API key
+//   PLANTNET_API_KEY      選填，my.plantnet.org 的 API key；Gemini 額度用完或故障時改用 Pl@ntNet
+//                         （請勿勾選「expose my API key」，否則伺服器端呼叫會被 IP 白名單擋下）
 //   GEMINI_MODEL          選填，逗號分隔的模型清單，依序嘗試（額度用完時換下一個）
 //   DIAGNOSE_DAILY_LIMIT  選填，全站每日上限，預設 200
 //   DIAGNOSE_CLIENT_LIMIT 選填，每個網路位址每日上限，預設 30
@@ -16,7 +18,9 @@
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? '';
 // 去掉貼上時可能夾帶的空白、換行與引號
 const GEMINI_API_KEY = (Deno.env.get('GEMINI_API_KEY') ?? '').trim().replace(/^["']|["']$/g, '');
-const MODELS = (Deno.env.get('GEMINI_MODEL') ?? 'gemini-flash-latest,gemini-flash-lite-latest,gemini-2.5-flash')
+// Pl@ntNet 金鑰（選填）：Gemini 額度用完或無法使用時改用 Pl@ntNet 辨識
+const PLANTNET_API_KEY = (Deno.env.get('PLANTNET_API_KEY') ?? '').trim().replace(/^["']|["']$/g, '');
+const MODELS =(Deno.env.get('GEMINI_MODEL') ?? 'gemini-flash-latest,gemini-flash-lite-latest,gemini-2.5-flash')
   .split(',').map((s) => s.trim()).filter(Boolean);
 const DAILY_LIMIT = Number(Deno.env.get('DIAGNOSE_DAILY_LIMIT') ?? 200);
 const CLIENT_LIMIT = Number(Deno.env.get('DIAGNOSE_CLIENT_LIMIT') ?? 30);
@@ -91,7 +95,7 @@ async function sha256Hex(text: string): Promise<string> {
 /* 條目清單（快取 10 分鐘）                                            */
 /* ------------------------------------------------------------------ */
 
-type Issue = { id: string; name: string; type: string; crops: string[]; parts: string[]; tags: string[]; summary: string };
+type Issue = { id: string; name: string; sci?: string | null; type: string; crops: string[]; parts: string[]; tags: string[]; summary: string };
 type Crop = { id: string; name: string };
 let catalog: { at: number; issues: Issue[]; crops: Crop[] } | null = null;
 
@@ -104,7 +108,7 @@ async function loadCatalog(): Promise<{ issues: Issue[]; crops: Crop[] }> {
     return res.json();
   };
   const [issues, crops] = await Promise.all([
-    get('issues?select=id,name,type,crops,parts,tags,summary&order=sort.asc'),
+    get('issues?select=id,name,sci,type,crops,parts,tags,summary&order=sort.asc'),
     get('crops?select=id,name&order=sort.asc'),
   ]);
   catalog = { at: Date.now(), issues, crops };
@@ -253,11 +257,169 @@ async function callGemini(image: string, mime: string, prompt: ReturnType<typeof
     } catch { /* 不是 JSON 就用原文 */ }
     lastErr = `${model} → ${res.status} ${msg}`;
     console.warn('Gemini 呼叫失敗：', lastErr);
+    // 402：專案已連結帳單且預付額度用完，整把金鑰都無法使用，換模型也沒用
+    if (res.status === 402) throw new UpstreamError('upstream_billing', lastErr);
     if (res.status === 429) { quotaHit = true; continue; }
     if ([404, 500, 503].includes(res.status)) continue; // 模型不存在或暫時故障，換下一個
     throw new UpstreamError('upstream', lastErr);
   }
   throw new UpstreamError(quotaHit ? 'upstream_quota' : 'upstream', lastErr);
+}
+
+/* ------------------------------------------------------------------ */
+/* Pl@ntNet（Gemini 無法使用時的備援）                                 */
+/* ------------------------------------------------------------------ */
+
+const PLANTNET_API = 'https://my-api.plantnet.org/v2';
+
+/** 學名（屬）→ 作物代碼；茄屬要看種名，另外處理 */
+const GENUS_CROP: Record<string, string> = {
+  oryza: 'rice', zea: 'corn', capsicum: 'pepper', brassica: 'crucifer', raphanus: 'crucifer',
+  cucumis: 'cucurbit', citrullus: 'cucurbit', momordica: 'cucurbit', cucurbita: 'cucurbit',
+  luffa: 'cucurbit', lagenaria: 'cucurbit', benincasa: 'cucurbit', fragaria: 'strawberry',
+  citrus: 'citrus', fortunella: 'citrus', musa: 'banana', mangifera: 'mango', vitis: 'grape',
+  carica: 'papaya', psidium: 'guava', physalis: 'goldenberry', cocos: 'coconut', durio: 'durian',
+  chrysanthemum: 'chrysanthemum',
+};
+const SPECIES_CROP: Record<string, string> = {
+  'solanum tuberosum': 'potato', 'solanum lycopersicum': 'tomato', 'solanum melongena': 'eggplant',
+};
+
+/** 去掉變音符號並轉小寫（Elsinoë → elsinoe） */
+const norm = (s: string) => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+
+/** 從學名文字中取出「屬 種」與屬名；病毒則取完整名稱 */
+function sciKeys(sci: string) {
+  const text = norm(sci);
+  const viruses = [...text.matchAll(/[a-z][a-z ]*?virus/g)].map((m) => m[0].trim());
+  const binomials = new Set<string>();
+  const genera = new Set<string>();
+  if (!viruses.length) {
+    // 屬名開頭大寫，用原文判斷；種名為小寫
+    for (const m of sci.normalize('NFD').replace(/[̀-ͯ]/g, '').matchAll(/\b([A-Z][a-z]+)\s+([a-z][a-z-]*)\b/g)) {
+      const genus = m[1].toLowerCase();
+      if (genus === 'candidatus') continue;
+      genera.add(genus);
+      if (!['sp', 'spp', 'pv', 'f', 'subsp'].includes(m[2])) binomials.add(`${genus} ${m[2]}`);
+    }
+  }
+  return { viruses, binomials, genera };
+}
+
+/** 呼叫 Pl@ntNet；404 代表「認不出來」，回傳 null */
+async function plantnetPost(path: string, blob: Blob) {
+  const form = new FormData();
+  form.append('images', blob, 'photo.jpg');
+  const url = `${PLANTNET_API}${path}${path.includes('?') ? '&' : '?'}lang=en&nb-results=5&api-key=${encodeURIComponent(PLANTNET_API_KEY)}`;
+  const res = await fetch(url, { method: 'POST', body: form, signal: AbortSignal.timeout(25_000) });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    const text = (await res.text()).slice(0, 300);
+    throw new UpstreamError(res.status === 429 ? 'upstream_quota' : 'upstream', `plantnet${path.split('?')[0]} → ${res.status} ${text}`);
+  }
+  return res.json();
+}
+
+type PnSpecies = { score: number; species: { scientificNameWithoutAuthor: string; commonNames?: string[]; genus?: { scientificNameWithoutAuthor?: string } } };
+type PnDisease = { name: string; score: number; description?: string };
+
+/**
+ * 用 Pl@ntNet 辨識：病蟲害辨識（以學名比對本 App 條目）＋植物辨識（農友未指定作物時才呼叫，用來推斷作物）。
+ * Pl@ntNet 不會描述症狀，所以不回傳部位與特徵。
+ */
+async function diagnoseWithPlantnet(image: string, mime: string, issues: Issue[], crops: Crop[], crop: string, lang: string) {
+  const bytes = Uint8Array.from(atob(image), (c) => c.charCodeAt(0));
+  const blob = new Blob([bytes], { type: mime === 'image/png' ? 'image/png' : 'image/jpeg' });
+  const isEn = lang === 'en';
+  const cropIds = new Set(crops.map((c) => c.id));
+
+  const [diseaseRes, speciesRes] = await Promise.all([
+    plantnetPost('/diseases/identify', blob),
+    crop ? Promise.resolve(null) : plantnetPost('/identify/all', blob).catch((err) => {
+      console.warn('Pl@ntNet 植物辨識失敗（不影響病蟲害辨識）：', err);
+      return undefined; // 失敗時以 undefined 與「認不出來」(null) 區分
+    }),
+  ]);
+
+  // 植物辨識 → 作物代碼
+  const top: PnSpecies | undefined = speciesRes?.results?.[0];
+  let cropOut = crop;
+  if (!cropOut && top) {
+    const sp = norm(top.species.scientificNameWithoutAuthor);
+    const guess = SPECIES_CROP[sp] ?? GENUS_CROP[sp.split(' ')[0]];
+    cropOut = guess && cropIds.has(guess) ? guess : 'other';
+  }
+
+  // 病蟲害辨識 → 以學名比對條目（同種：原分數；同屬：打 7 折）
+  const diseases: PnDisease[] = (diseaseRes?.results ?? []).filter((d: PnDisease) => d && d.score > 0);
+  const pool = cropOut && cropOut !== 'other'
+    ? issues.filter((it) => it.crops.includes('*') || it.crops.includes(cropOut))
+    : issues;
+  const best = new Map<string, { confidence: number; label: string; score: number }>();
+  for (const d of diseases) {
+    const label = String(d.description || d.name).split(' - ')[0].trim();
+    const k = sciKeys(label);
+    for (const it of pool) {
+      const ik = sciKeys(it.sci ?? '');
+      let factor = 0;
+      if (k.viruses.some((v) => ik.viruses.includes(v))) factor = 1;
+      else if ([...k.binomials].some((b) => ik.binomials.has(b))) factor = 1;
+      else if ([...k.genera].some((g) => ik.genera.has(g))) factor = 0.7;
+      const confidence = d.score * factor;
+      if (confidence > (best.get(it.id)?.confidence ?? 0)) best.set(it.id, { confidence, label, score: d.score });
+    }
+  }
+  const candidates = [...best.entries()]
+    .sort((a, b) => b[1].confidence - a[1].confidence)
+    .slice(0, 3)
+    .map(([id, v]) => {
+      const pct = Math.round(v.score * 100);
+      return {
+        id,
+        confidence: Math.max(0, Math.min(1, v.confidence)),
+        reason: isEn ? `Pl@ntNet identified ${v.label} (similarity ${pct}%).` : `Pl@ntNet 辨識為 ${v.label}（相似度 ${pct}%）。`,
+      };
+    });
+
+  // 給農友看的說明
+  const obs: string[] = [];
+  if (top) {
+    const pct = Math.round(top.score * 100);
+    const common = top.species.commonNames?.[0];
+    const name = `${top.species.scientificNameWithoutAuthor}${common ? ` (${common})` : ''}`;
+    obs.push(isEn ? `Plant: ${name}, similarity ${pct}%.` : `植物辨識：${name}，相似度 ${pct}%。`);
+  }
+  if (diseases.length) {
+    const list = diseases.slice(0, 3).map((d) => `${String(d.description || d.name).split(' - ')[0].trim()} ${Math.round(d.score * 100)}%`).join(isEn ? ', ' : '、');
+    obs.push(isEn ? `Pest/disease matches: ${list}.` : `病蟲害辨識：${list}。`);
+  }
+  let advice: string;
+  if (candidates.length) {
+    advice = isEn
+      ? 'Pl@ntNet only matches scientific names and does not check symptom details; open each entry and compare with the illustrations.'
+      : 'Pl@ntNet 只比對學名，不會檢查症狀細節，請點進條目對照特徵圖確認。';
+  } else if (diseases.length) {
+    advice = isEn
+      ? 'Pl@ntNet\'s results are not among this app\'s entries. Please use the manual selection below.'
+      : 'Pl@ntNet 的結果不在本 App 的條目中，請用下方的手動勾選比對。';
+  } else {
+    advice = isEn
+      ? 'Take a sharp close-up of the affected part (leaf, fruit or stem) and try again.'
+      : '請對準病徵部位（葉片、果實或莖）拍攝清楚的近照後再試一次。';
+  }
+
+  return {
+    source: 'plantnet',
+    // 指定了作物、或植物辨識本身失敗時，不判定為「不是植物」
+    is_plant: Boolean(top || diseases.length || crop || speciesRes === undefined),
+    photo_quality: 'fair',
+    crop: cropOut,
+    part: '',
+    tags: [] as string[],
+    observation: obs.join(' '),
+    candidates,
+    advice,
+  };
 }
 
 /** 驗證並清理模型輸出，只留下合法的代碼 */
@@ -275,6 +437,7 @@ function sanitize(raw: Record<string, unknown>, issues: Issue[], crops: Crop[]) 
       reason: str(c.reason, 400),
     }));
   return {
+    source: 'gemini',
     is_plant: raw.is_plant !== false,
     photo_quality: ['good', 'fair', 'poor'].includes(raw.photo_quality as string) ? raw.photo_quality : 'fair',
     crop: cropIds.has(raw.crop as string) ? raw.crop : (raw.crop === 'other' ? 'other' : ''),
@@ -295,7 +458,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: corsHeaders(origin) });
   if (req.method !== 'POST') return json({ ok: false, error: 'method' }, 405, origin);
   if (!originAllowed(origin)) return json({ ok: false, error: 'origin' }, 403, origin);
-  if (!GEMINI_API_KEY) return json({ ok: false, error: 'not_configured' }, 503, origin);
+  if (!GEMINI_API_KEY && !PLANTNET_API_KEY) return json({ ok: false, error: 'not_configured' }, 503, origin);
 
   let payload: { image?: string; mime?: string; crop?: string; note?: string; lang?: string };
   try {
@@ -317,14 +480,37 @@ Deno.serve(async (req) => {
     const crop = crops.some((c) => c.id === payload.crop) ? payload.crop! : '';
     const note = String(payload.note ?? '').slice(0, MAX_NOTE);
     const lang = payload.lang && payload.lang in OUTPUT_LANG ? payload.lang : 'zh-Hant';
-    const prompt = buildPrompt(issues, crops, crop, note, lang);
-    const { model, raw } = await callGemini(image, mime, prompt);
-    return json({ ok: true, model, result: sanitize(raw, issues, crops) }, 200, origin);
+    let geminiErr: UpstreamError | null = null;
+    if (GEMINI_API_KEY) {
+      try {
+        const prompt = buildPrompt(issues, crops, crop, note, lang);
+        const { model, raw } = await callGemini(image, mime, prompt);
+        return json({ ok: true, model, result: sanitize(raw, issues, crops) }, 200, origin);
+      } catch (err) {
+        // 只有 Gemini 端的錯誤（額度、帳單、故障）才改用 Pl@ntNet；其他錯誤照常回報
+        if (!(err instanceof UpstreamError) || !PLANTNET_API_KEY) throw err;
+        console.warn('Gemini 無法使用，改用 Pl@ntNet：', err.message);
+        geminiErr = err;
+      }
+    }
+    try {
+      const result = await diagnoseWithPlantnet(image, mime, issues, crops, crop, lang);
+      return json({ ok: true, model: 'plantnet', result }, 200, origin);
+    } catch (err) {
+      console.error('Pl@ntNet 也失敗：', err);
+      // 兩邊都失敗時，回報 Gemini 的原始錯誤（較能看出根本原因），並附上 Pl@ntNet 的錯誤
+      if (geminiErr) {
+        const pn = err instanceof Error ? err.message : String(err);
+        throw new UpstreamError(geminiErr.code, `${geminiErr.message}｜${pn}`);
+      }
+      throw err;
+    }
   } catch (err) {
     console.error('診斷失敗：', err);
     const code = err instanceof UpstreamError ? err.code : 'server';
     // detail 只含 Google 的錯誤狀態與訊息（不含金鑰），方便排查
     const detail = err instanceof Error ? err.message.slice(0, 400) : '';
-    return json({ ok: false, error: code, detail }, code === 'upstream_quota' ? 429 : 502, origin);
+    const status = code === 'upstream_quota' ? 429 : code === 'upstream_billing' ? 402 : 502;
+    return json({ ok: false, error: code, detail }, status, origin);
   }
 });

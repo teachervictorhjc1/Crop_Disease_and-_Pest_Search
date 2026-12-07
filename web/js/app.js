@@ -502,14 +502,17 @@ function aiResultHTML(ai) {
     .filter((c) => c.it);
   const quality = r.photo_quality === 'poor' ? `<p class="ai-status warn">${t('照片不太清楚，結果可能不準確。')}</p>` : '';
   const advice = r.advice ? `<p class="ai-advice">💡 ${esc(r.advice)}</p>` : '';
+  // Gemini 無法使用時，後端改用 Pl@ntNet 辨識
+  const pn = r.source === 'plantnet';
+  const srcNote = pn ? `<p class="hint">${t('本次由 Pl@ntNet 辨識（Gemini 暫時無法使用時的備援），只比對學名，請務必對照特徵圖確認。')}</p>` : '';
   if (!r.is_plant || !cands.length) {
-    return `<div class="ai-result">${preview}
+    return `<div class="ai-result">${preview}${srcNote}
       <p class="ai-status warn">${r.is_plant ? t('AI 無法從這張照片判斷出清單中的問題。') : t('這張照片看起來不是作物。')}</p>
       ${r.observation ? `<p class="ai-obs">${esc(r.observation)}</p>` : ''}${advice}</div>`;
   }
   return `<div class="ai-result">${preview}
-    ${quality}
-    ${r.observation ? `<p class="ai-obs"><b>${t('AI 看到：')}</b>${esc(r.observation)}</p>` : ''}
+    ${quality}${srcNote}
+    ${r.observation ? `<p class="ai-obs"><b>${pn ? t('Pl@ntNet 結果：') : t('AI 看到：')}</b>${esc(r.observation)}</p>` : ''}
     <div class="ai-cands">
       ${cands.map(({ it, confidence, reason }) => {
         const pct = Math.round(confidence * 100);
