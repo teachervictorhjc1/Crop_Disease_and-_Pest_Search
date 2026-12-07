@@ -26,6 +26,10 @@ const DAILY_LIMIT = Number(Deno.env.get('DIAGNOSE_DAILY_LIMIT') ?? 200);
 const CLIENT_LIMIT = Number(Deno.env.get('DIAGNOSE_CLIENT_LIMIT') ?? 30);
 const ALLOWED_ORIGINS = (Deno.env.get('ALLOWED_ORIGINS') ?? 'https://teachervictorhjc1.github.io')
   .split(',').map((s) => s.trim()).filter(Boolean);
+// 逾時設定（前端等 60 秒）：Gemini 全部模型合計最多 30 秒、單一模型 20 秒，Pl@ntNet 20 秒
+const GEMINI_BUDGET_MS = 30_000;
+const GEMINI_MODEL_TIMEOUT_MS = 20_000;
+const PLANTNET_TIMEOUT_MS = 20_000;
 const MAX_IMAGE_B64 = 2_000_000; // 約 1.5 MB 的 JPEG
 const MAX_NOTE = 200;
 
@@ -233,12 +237,26 @@ async function callGemini(image: string, mime: string, prompt: ReturnType<typeof
 
   let quotaHit = false;
   let lastErr = '';
+  // 所有 Gemini 模型共用的時間預算：模型沒回應時不能一直等，
+  // 要留時間給 Pl@ntNet 備援，並趕在前端 60 秒逾時之前回覆
+  const deadline = Date.now() + GEMINI_BUDGET_MS;
   for (const model of MODELS) {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
-      body,
-    });
+    const remaining = deadline - Date.now();
+    if (remaining < 3_000) { lastErr ||= 'Gemini 時間預算用完'; break; }
+    let res: Response;
+    try {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': GEMINI_API_KEY },
+        body,
+        signal: AbortSignal.timeout(Math.min(GEMINI_MODEL_TIMEOUT_MS, remaining)),
+      });
+    } catch (err) {
+      // 逾時或連線失敗：換下一個模型
+      lastErr = `${model} → ${err instanceof Error && err.name === 'TimeoutError' ? '逾時' : String(err).slice(0, 200)}`;
+      console.warn('Gemini 呼叫失敗：', lastErr);
+      continue;
+    }
     if (res.ok) {
       const data = await res.json();
       const parts = data?.candidates?.[0]?.content?.parts ?? [];
@@ -311,7 +329,7 @@ async function plantnetPost(path: string, blob: Blob) {
   const form = new FormData();
   form.append('images', blob, 'photo.jpg');
   const url = `${PLANTNET_API}${path}${path.includes('?') ? '&' : '?'}lang=en&nb-results=5&api-key=${encodeURIComponent(PLANTNET_API_KEY)}`;
-  const res = await fetch(url, { method: 'POST', body: form, signal: AbortSignal.timeout(25_000) });
+  const res = await fetch(url, { method: 'POST', body: form, signal: AbortSignal.timeout(PLANTNET_TIMEOUT_MS) });
   if (res.status === 404) return null;
   if (!res.ok) {
     const text = (await res.text()).slice(0, 300);
