@@ -928,6 +928,32 @@
     }
    ]
   },
+  "strawberry-angular-leaf-spot": {
+   "name": "Angular leaf spot of strawberry",
+   "summary": "A bacterial disease of strawberry leaves in cool, wet seasons. Small, water-soaked angular spots bounded by veins appear on the leaf underside and look translucent against the light, later turning into reddish-brown lesions. It spreads mainly through infected planting material.",
+   "symptoms": [
+    "Small, water-soaked angular spots bounded by the fine veins first appear on the leaf underside. Held up to the light they look translucent, which sets this disease apart from other leaf spots.",
+    "As lesions enlarge, irregular reddish-brown spots appear on the upper leaf surface, often with a yellow halo; when many lesions merge, the leaf dries out starting from the edge.",
+    "In wet weather the spots on the underside ooze sticky bacterial exudate that dries into a white to pale yellow film.",
+    "The bacteria also infect the calyx (fruit cap), which turns brown and dries, spoiling the fruit's appearance."
+   ],
+   "conditions": "Favored by daytime temperatures around 20°C, cold nights, rain and high humidity; in Taiwan it mostly occurs from winter to early spring. The bacteria survive in infected leaf debris and planting material. They usually reach new fields on infected transplants, then spread by rain, splashing from overhead irrigation and field work.",
+   "prevention": [
+    "Use healthy, disease-free transplants, and check leaf undersides for water-soaked spots before planting.",
+    "Use drip irrigation instead of overhead sprinklers so leaves do not stay wet; growing under cover reduces rain splash.",
+    "Do not remove leaves or pick fruit while the foliage is wet, to avoid spreading the bacteria.",
+    "Remove infected leaves and destroy them away from the field; clear plant debris after harvest."
+   ],
+   "control": [
+    "At the early stage of disease, apply registered pesticides from the Plant Protection Manual (e.g. copper products), making sure to cover leaf undersides.",
+    "Copper products can injure plants in hot weather or on young tissue; use them at the labeled rate and follow the pre-harvest interval."
+   ],
+   "illus": [
+    {
+     "cap": "Small reddish-brown angular spots bounded by leaf veins"
+    }
+   ]
+  },
   "spodoptera-litura": {
    "name": "Tobacco cutworm",
    "summary": "A noctuid moth pest with an extremely wide host range; larvae feed heavily on leaves and fruit at night.",

@@ -924,6 +924,39 @@
     "related": ["anthracnose", "phytophthora-blight"]
   },
   {
+    "id": "strawberry-angular-leaf-spot",
+    "name": "草莓角斑病",
+    "en": "Angular leaf spot of strawberry",
+    "sci": "Xanthomonas fragariae",
+    "type": "disease",
+    "crops": ["strawberry"],
+    "parts": ["leaf", "fruit"],
+    "tags": ["spots", "scorch"],
+    "summary": "冷涼潮濕季節危害草莓葉片的細菌性病害，葉背出現受葉脈限制的水浸狀多角形小斑，透光看呈半透明，之後轉為紅褐色病斑；主要由帶菌種苗傳播。",
+    "symptoms": [
+      "葉背先出現水浸狀、受細葉脈限制的多角形小斑點，對著光看呈半透明，這是與其他葉斑病區分的重點。",
+      "病斑擴大後，葉面出現不規則的紅褐色斑點，周圍常有黃色暈環；多個病斑融合後，葉片由葉緣開始乾枯。",
+      "潮濕時葉背病斑滲出黏稠的菌泥，乾燥後變成白色至淡黃色的薄膜。",
+      "病菌也會危害果萼（果蒂），使果萼變褐乾枯，影響果實外觀。"
+    ],
+    "conditions": "白天溫度約 20°C 左右、夜間低溫、多雨或濕度高時容易發生，台灣多見於冬季至早春。病菌在罹病殘葉及帶菌種苗中存活，主要靠帶菌種苗傳入新田區，再藉雨水、噴灌飛濺及田間操作傳播。",
+    "prevention": [
+      "使用健康無病的種苗，定植前檢查葉背是否有水浸狀小斑。",
+      "改用滴灌，避免噴灌讓葉片長時間潮濕；設施栽培可減少雨水飛濺。",
+      "葉片潮濕時避免進入田間摘葉、採果，以免沾帶病菌傳播。",
+      "摘除罹病葉片並帶離田區銷毀，採收後清除殘株。"
+    ],
+    "control": [
+      "發病初期依《植物保護手冊》選用登記藥劑（例如銅劑），葉背也要噴到。",
+      "銅劑在高溫或幼嫩組織上可能產生藥害，請依標示濃度使用，並遵守安全採收期。"
+    ],
+    "illus": [
+      { "k": "leaf", "p": "angular", "color": "#8b3a26", "color2": "#c47a4a", "size": 0.55, "cap": "葉片出現受葉脈限制的紅褐色多角形小斑" }
+    ],
+    "photoQuery": "Xanthomonas fragariae angular leaf spot strawberry",
+    "related": ["anthracnose", "gray-mold"]
+  },
+  {
     "id": "spodoptera-litura",
     "name": "斜紋夜蛾（斜紋夜盜蟲）",
     "en": "Tobacco cutworm",

@@ -283,17 +283,19 @@ const LEAF_PATTERNS = {
     }
     return { over };
   },
-  // 露菌病：受葉脈限制的多角形黃斑
-  angular(L, r) {
+  // 受葉脈限制的多角形病斑：預設為露菌病的黃斑；
+  // 可用 color／color2（兩種斑色）與 size（斑點大小倍率）改成其他病害，例如草莓角斑病的紅褐色小斑
+  angular(L, r, o = {}) {
+    const main = o.color || '#e3d24a', alt = o.color2 || '#b58f3c', size = o.size || 1;
     let over = '';
     for (const [x, y] of pts(L, r, 15, 15)) {
-      const k = 5 + Math.floor(r() * 2), R = 6 + r() * 4;
+      const k = 5 + Math.floor(r() * 2), R = (6 + r() * 4) * size;
       let d = '';
       for (let i = 0; i < k; i++) {
         const a = (i / k) * Math.PI * 2 + r() * 0.5;
         d += `${i ? 'L' : 'M'}${f(x + Math.cos(a) * R)} ${f(y + Math.sin(a) * R)} `;
       }
-      over += `<path d="${d}Z" fill="${r() < 0.3 ? '#b58f3c' : '#e3d24a'}" opacity=".95"/>`;
+      over += `<path d="${d}Z" fill="${r() < 0.3 ? alt : main}" opacity=".95"/>`;
     }
     return { over };
   },
